@@ -674,6 +674,7 @@ async function route(
         loginType: "password" as const,
         subject: null,
         createdAt: u.created_at,
+        primary: !!(u as { primary?: boolean }).primary,
       })),
       roles: assignableRoles.map((id) => ({ id, permissions: permissionsForRole(id) })),
       financeDuties: financeDuties.map((id) => ({

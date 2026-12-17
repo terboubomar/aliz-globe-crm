@@ -19,6 +19,8 @@ type ManagedUser = {
   version: number;
   loginType: "password" | "oidc" | "none";
   subject: string | null;
+  /** The first super admin: only they can change their own account. */
+  primary?: boolean;
 };
 type UserDirectory = {
   users: ManagedUser[];
@@ -232,7 +234,9 @@ export function UsersWorkspace({
                             : u.loginType !== "oidc") && <small>يلزم إعداد الدخول</small>}
                         </td>
                         <td>
-                          {u.id !== data.me.id ? (
+                          {u.primary && u.id !== data.me.id ? (
+                            <span className="hint">المالك الأساسي — محمي</span>
+                          ) : u.id !== data.me.id ? (
                             <div className="users-actions">
                               <button
                                 className="secondary"
