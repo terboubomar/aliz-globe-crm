@@ -172,6 +172,12 @@ const staffInput = z.object({
   // Finance duties are for customer-service staff only.
   .refine((s) => !NO_FINANCE_ROLES.includes(s.role) || s.financeDuty === "NONE", { message: "هذا الدور لا يأخذ مهمة مالية", path: ["financeDuty"] });
 
+/** The first super admin (the owner who set the system up). Only they can change their own account. */
+async function primaryAdminId(db: Awaited<ReturnType<Awaited<ReturnType<typeof core>>["admin"]>>) {
+  const { data } = await db.from("audit_log").select("entity_id").eq("action", "FIRST_SUPER_ADMIN").order("created_at").limit(1).maybeSingle();
+  return (data as { entity_id?: string } | null)?.entity_id ?? null;
+}
+
 export const listStaff = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
@@ -179,8 +185,8 @@ export const listStaff = createServerFn({ method: "POST" })
     const a = await c.requireActor(context as never);
     authorize(a, "users.manage");
     const db = await c.admin();
-    const { data } = await db.from("user_roles").select("*").order("created_at");
-    return data ?? [];
+    const [{ data }, primary] = await Promise.all([db.from("user_roles").select("*").order("created_at"), primaryAdminId(db)]);
+    return (data ?? []).map((u) => ({ ...u, primary: u.user_id === primary }));
   });
 
 export const createStaff = createServerFn({ method: "POST" })
@@ -219,6 +225,8 @@ export const updateStaff = createServerFn({ method: "POST" })
     authorize(a, "users.manage");
     if (data.userId === a.id && (!data.enabled || data.role !== a.role)) throw new DomainError("SELF_LOCKOUT", 400, "لا يمكنك تعطيل حسابك أو تغيير دورك");
     const db = await c.admin();
+    if (data.userId !== a.id && data.userId === (await primaryAdminId(db)))
+      throw new DomainError("PRIMARY_ADMIN", 403, "حساب المالك الأساسي محمي: لا يعدّله أو يوقفه أحد غيره");
     const { error } = await db.from("user_roles").update({
       name: data.name, role: data.role, finance_duty: data.financeDuty, brand_ids: data.brandIds, branch_ids: data.branchIds, enabled: data.enabled, updated_at: new Date().toISOString(),
     }).eq("user_id", data.userId);

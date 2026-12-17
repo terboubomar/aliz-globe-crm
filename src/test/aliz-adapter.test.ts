@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const fn = vi.hoisted(() => ({
   getBootstrap: vi.fn(),
+  listStaff: vi.fn(),
   searchComplaints: vi.fn(),
   getComplaint: vi.fn(),
   createPhoneComplaint: vi.fn(),
@@ -42,7 +43,7 @@ vi.mock("@/functions/admin.functions", () => ({
   createStaff: vi.fn(),
   evidenceLink: vi.fn(),
   listQrs: vi.fn(),
-  listStaff: vi.fn(),
+  listStaff: fn.listStaff,
   qrForBranch: vi.fn(),
   retireQr: vi.fn(),
   runReport: vi.fn(),
@@ -295,5 +296,37 @@ describe("QR form photos", () => {
       "انتهت جلسة إرفاق الصور",
     );
     expect(fn.publicAttach).not.toHaveBeenCalled();
+  });
+});
+
+describe("staff list", () => {
+  it("marks the first super admin as the protected owner", async () => {
+    fn.listStaff.mockResolvedValue([
+      {
+        user_id: "owner",
+        name: "Owner",
+        email: "o@x",
+        role: "SUPER_ADMIN",
+        brand_ids: [],
+        branch_ids: [],
+        enabled: true,
+        primary: true,
+      },
+      {
+        user_id: "other",
+        name: "Other",
+        email: "a@x",
+        role: "SUPER_ADMIN",
+        brand_ids: [],
+        branch_ids: [],
+        enabled: true,
+        primary: false,
+      },
+    ]);
+    const r = (await api("users")) as { users: { id: string; primary: boolean }[] };
+    expect(r.users.map((u) => [u.id, u.primary])).toEqual([
+      ["owner", true],
+      ["other", false],
+    ]);
   });
 });
