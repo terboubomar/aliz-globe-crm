@@ -6,6 +6,8 @@
 // - Photos a customer or staff attached to a complaint are deleted after 6
 //   months. Refund proofs are financial records and are kept.
 // - Flood-protection markers (hashed device IPs) are kept for 1 day only.
+// - Photos left behind by a complaint that no longer exists (deleted test
+//   complaints) are removed once they are a day old.
 import { admin } from "./core.server";
 
 export const RETENTION = { personalYears: 2, photoMonths: 6 } as const;
@@ -107,5 +109,48 @@ export async function runRetention(now = new Date()) {
     .like("key", "ggstate:%")
     .lt("created_at", c.markers.toISOString());
 
-  return { anonymised, photos };
+  // 6. Photos of complaints that no longer exist.
+  const orphans = await removeOrphanPhotos(db, now).catch(() => 0);
+
+  return { anonymised, photos, orphans };
+}
+
+type Store = {
+  storage: {
+    from(bucket: string): {
+      list(
+        path: string,
+        opts?: { limit?: number },
+      ): Promise<{ data: { name: string; created_at?: string | null }[] | null }>;
+      remove(keys: string[]): Promise<unknown>;
+    };
+  };
+  from(table: "tickets"): {
+    select(cols: "id"): {
+      in(col: "id", ids: string[]): PromiseLike<{ data: { id: string }[] | null }>;
+    };
+  };
+};
+
+/**
+ * Deletes complaint photos (evidence/t/<complaint id>/…) whose complaint is gone,
+ * through the storage API so the files themselves are removed. Files younger than
+ * a day are left alone, in case a complaint is still being registered.
+ */
+export async function removeOrphanPhotos(db: unknown, now = new Date()) {
+  const s = db as Store;
+  const bucket = s.storage.from("evidence");
+  const { data: folders } = await bucket.list("t", { limit: 1000 });
+  const ids = (folders ?? []).map((f) => f.name).filter((n) => /^[0-9a-f-]{36}$/i.test(n));
+  if (!ids.length) return 0;
+  const { data: alive } = await s.from("tickets").select("id").in("id", ids);
+  const keep = new Set((alive ?? []).map((t) => t.id));
+  const keys: string[] = [];
+  for (const id of ids.filter((i) => !keep.has(i)).slice(0, 50)) {
+    const { data: files } = await bucket.list(`t/${id}`, { limit: 100 });
+    for (const f of files ?? [])
+      if (f.created_at && +new Date(f.created_at) < +now - DAY) keys.push(`t/${id}/${f.name}`);
+  }
+  if (keys.length) await bucket.remove(keys);
+  return keys.length;
 }
